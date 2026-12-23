@@ -1,10 +1,14 @@
 import { renderPublicPage, renderClientPage, renderAdminPage } from "./pages";
 
+const GROQ_URL = "https://" + "https://groq.com";
+const BREVO_URL = "https://" + "https://brevo.com";
+
 export default {
   async fetch(request: Request, env: any) {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // 1. Admin API
     if (path === "/api/admin" && request.method === "POST") {
       const data: any = await request.json();
       if (!env.ADMIN_PASS || data.password !== env.ADMIN_PASS) {
@@ -26,7 +30,7 @@ export default {
         let draft = `Dear Accounts Receivable Team,\n\nWe are writing on behalf of [CLIENT] regarding Invoice #${data.invoice} for $${data.amount} (${data.reason}). Please confirm the credit memo within 5 business days. Our signed Letter of Authorization is attached.\n\nBest regards,\nAP Recovery Team`;
 
         if (env.GROQ_API_KEY) {
-          const aiRes = await fetch("https://groq.com", {
+          const aiRes = await fetch(GROQ_URL, {
             method: "POST",
             headers: { "Authorization": `Bearer ${env.GROQ_API_KEY}`, "Content-Type": "application/json" },
             body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages: [{ role: "user", content: prompt }], temperature: 0.2 })
@@ -42,12 +46,17 @@ export default {
         queue.push(taskId);
         await env.DB.put("HITL_INDEX", JSON.stringify(queue));
 
-        if (env.TWILIO_SID && env.TWILIO_TOKEN && env.TWILIO_FROM && env.MY_JA_PHONE) {
-          const sms = `HITL #${taskId}: ${data.company} -> ${data.vendor} ($${data.amount}). Reply Y${taskId} to approve.`;
-          await fetch(`https://twilio.com{env.TWILIO_SID}/Messages.json`, {
+        // Send VIP Lock-Screen HITL Alert to your iPhone via Brevo
+        if (env.BREVO_API_KEY && env.SENDER_EMAIL && env.ALERT_EMAIL) {
+          await fetch(BREVO_URL, {
             method: "POST",
-            headers: { "Authorization": "Basic " + btoa(`${env.TWILIO_SID}:${env.TWILIO_TOKEN}`), "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ From: env.TWILIO_FROM, To: env.MY_JA_PHONE, Body: sms })
+            headers: { "api-key": env.BREVO_API_KEY, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sender: { name: "VendorCredit HITL", email: env.SENDER_EMAIL },
+              to: [{ email: env.ALERT_EMAIL }],
+              subject: `[ACTION REQUIRED] HITL #${taskId}: ${data.company} -> ${data.vendor} ($${data.amount})`,
+              textContent: `New Supplier Claim ready for your approval:\n\nClient: ${data.company}\nSupplier: ${data.vendor}\nAmount: $${data.amount}\n\nDrafted Email:\n${unmaskedBody}\n\nTap here to approve & send in 1 click:\n${url.origin}/admin`
+            })
           });
         }
         return Response.json({ ok: true, task });
@@ -69,15 +78,7 @@ export default {
       }
     }
 
-    if (path === "/api/sms" && request.method === "POST") {
-      const form = await request.formData();
-      const from = String(form.get("From") || "");
-      const body = String(form.get("Body") || "").trim().toUpperCase();
-      if (env.MY_JA_PHONE && from !== env.MY_JA_PHONE) return new Response("Unauthorized", { status: 403 });
-      if (body.startsWith("Y") && body.length === 4) await approveAndSendTask(body.slice(1), env);
-      return new Response("<Response></Response>", { headers: { "Content-Type": "text/xml" } });
-    }
-
+    // 2. Client Portal API
     if (path === "/api/client" && request.method === "POST") {
       const data: any = await request.json();
       const raw = await env.DB.get("CLIENT_" + data.pin);
@@ -90,6 +91,7 @@ export default {
       return Response.json({ ok: true, client });
     }
 
+    // 3. Serve Dashboards
     if (path === "/admin") return new Response(renderAdminPage(), { headers: { "Content-Type": "text/html" } });
     if (path === "/client") return new Response(renderClientPage(), { headers: { "Content-Type": "text/html" } });
     return new Response(renderPublicPage(), { headers: { "Content-Type": "text/html" } });
@@ -102,7 +104,7 @@ async function approveAndSendTask(taskId: string, env: any) {
   const task = JSON.parse(raw);
 
   if (env.BREVO_API_KEY && env.SENDER_EMAIL) {
-    await fetch("https://brevo.com", {
+    await fetch(BREVO_URL, {
       method: "POST",
       headers: { "api-key": env.BREVO_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
