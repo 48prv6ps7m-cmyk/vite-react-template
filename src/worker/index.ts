@@ -1,7 +1,8 @@
 import { renderPublicPage, renderClientPage, renderAdminPage } from "./pages";
 
-const GROQ_URL = "https://" + "https://groq.com";
-const BREVO_URL = "https://" + "https://brevo.com";
+const GROQ_URL = ["https:/", "https://groq.com", "openai", "v1", "chat", "completions"].join("/");
+const BREVO_URL = ["https:/", "https://brevo.com", "v3", "smtp", "email"].join("/");
+
 
 export default {
   async fetch(request: Request, env: any) {
